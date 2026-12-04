@@ -39,11 +39,21 @@ flowchart LR
 
 ## Arrancar
 
-1. Descarga los datos en `data/` (no están en el repositorio):
-   - `data/exercises-dataset`: `git clone https://github.com/hasaneyldrm/exercises-dataset.git` (probado en `7455efa`).
-   - `data/kaggle-gym-exercise/megaGymDataset.csv`: [Gym Exercise Dataset](https://www.kaggle.com/datasets/niharika41298/gym-exercise-data) de Kaggle.
-2. `cp .env.example .env` y cambia las contraseñas.
-3. `docker compose up --build` (el primer build tarda: baja el modelo de embeddings y el de pose).
+Requisitos: Docker Desktop (o Docker Engine con compose) con al menos 8 GB de RAM asignados, Git y conexión a
+internet en el primer build. Puertos libres: 5433, 6379, 8001, 8002, 8501, 9000 y 9001 (se cambian en `.env`).
+
+1. Descarga los datos en `data/` (no están en el repositorio), desde la raíz del repo:
+   ```
+   git clone https://github.com/hasaneyldrm/exercises-dataset.git data/exercises-dataset
+   git -C data/exercises-dataset checkout 7455efa
+   ```
+   El ETL valida el esquema del dataset: con otra versión puede negarse a cargar.
+
+   Descarga el zip de [Gym Exercise Dataset](https://www.kaggle.com/datasets/niharika41298/gym-exercise-data)
+   (pide cuenta de Kaggle) y deja `megaGymDataset.csv` en `data/kaggle-gym-exercise/megaGymDataset.csv`.
+2. Copia `.env.example` a `.env` y cambia las contraseñas (`MINIO_ROOT_PASSWORD`, mínimo 8 caracteres).
+3. `docker compose up --build`. El primer arranque tarda: baja los modelos de embeddings y de pose, y el ETL calcula
+   los embeddings del catálogo (unos 4 minutos con 6 CPU). Los siguientes arranques tardan segundos.
 4. Abre http://localhost:8501, ponte de perfil con el cuerpo entero a la vista y pulsa Empezar.
 
 La cámara va de perfil: los ángulos se miden en 2D sobre la imagen. Ejercicios: sentadilla, zancada, flexión, curl de
