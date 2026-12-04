@@ -1,0 +1,169 @@
+# MrTrAIner: infraestructura base (Postgres+pgvector, Redis Streams, MinIO) y microservicios Python (fases 2-5).
+# Uso: cp .env.example .env  (cambia los secretos)  y luego  docker compose up -d --wait
+# --wait no espera a los one-shot como etl-catalog (sin healthcheck, "running" cuenta como listo):
+#   docker compose wait etl-catalog   bloquea hasta que termina y devuelve su código de salida.
+name: mrtrainer
+
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.7-pg18-trixie
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-mrtrainer}
+      POSTGRES_USER: ${POSTGRES_USER:-mrtrainer}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?define POSTGRES_PASSWORD en .env}
+    ports:
+      # 5433 en el host: 5432 suele estar ocupado por un Postgres local.
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5433}:5432"
+    volumes:
+      # PG 18+: PGDATA=/var/lib/postgresql/18/docker, el volumen va en el padre (no en .../data).
+      - pgdata:/var/lib/postgresql
+      # Solo se ejecuta cuando el volumen está vacío.
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # -h 127.0.0.1: el servidor temporal del init no escucha TCP, así "healthy" = init terminado.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  redis:
+    image: redis:8.12-alpine
+    # AOF: los eventos pendientes en Redis Streams sobreviven a un reinicio.
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?define REDIS_PASSWORD en .env}"]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD}  # redis-cli (healthcheck) se autentica sin pasar -a
+    ports:
+      - "127.0.0.1:${REDIS_HOST_PORT:-6379}:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  minio:
+    # minio/minio está archivado (oct-2025) y retirado de Docker Hub: https://github.com/minio/minio
+    # pgsty/silo es el fork mantenido: mismo protocolo S3, mismas variables MINIO_*, mismos datos.
+    # https://github.com/pgsty/silo
+    image: pgsty/silo:RELEASE.2026-11-12T00-00-00Z
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-mrtrainer}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?define MINIO_ROOT_PASSWORD en .env}
+    ports:
+      - "127.0.0.1:${MINIO_API_HOST_PORT:-9000}:9000"      # API S3
+      - "127.0.0.1:${MINIO_CONSOLE_HOST_PORT:-9001}:9001"  # consola web
+    volumes:
+      - miniodata:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  # Fase 2. One-shot: valida, carga y termina con exit 0. Si el origen no cambió, sale en segundos.
+  # Recarga forzada: docker compose run --rm etl-catalog python -m etl_catalog --force
+  # Servicios que lean el catálogo: depends_on: etl-catalog: condition: service_completed_successfully
+  etl-catalog:
+    build: ./services/etl-catalog-service
+    environment:
+      PGHOST: postgres
+      PGDATABASE: ${POSTGRES_DB:-mrtrainer}
+      PGUSER: ${POSTGRES_USER:-mrtrainer}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      AWS_ENDPOINT_URL_S3: http://minio:9000
+      # ponytail: credenciales root de MinIO; usar un access key propio por servicio al desplegar.
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-mrtrainer}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD}
+      AWS_REGION: us-east-1
+    volumes:
+      - ./data:/data:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+
+  # Fase 3. WebSocket /ws: frames de la cámara → keypoints, ángulos, ejercicio y cada repetición (válida o no).
+  # Cliente de prueba con la webcam en http://localhost:8001/ . Repeticiones → stream de Redis mrtrainer:reps.
+  pose-ml:
+    build: ./services/pose-ml-service
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      REDIS_PASSWORD: ${REDIS_PASSWORD}  # aparte: con @, / o : dentro rompería la URL
+    ports:
+      - "127.0.0.1:${POSE_ML_HOST_PORT:-8001}:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 30s
+
+  # Fase 4. Consume mrtrainer:reps (grupo workout-coach), detecta la fatiga y guarda cada repetición en Postgres
+  # (tabla rep). API en http://localhost:8002/docs : sesiones, series con su fatiga y sustitutos del catálogo.
+  workout-coach:
+    build: ./services/workout-coach-service
+    environment:
+      # ponytail: mismo usuario de Postgres que el ETL; al desplegar, un rol por servicio (SELECT en exercise, rep suya).
+      PGHOST: postgres
+      PGDATABASE: ${POSTGRES_DB:-mrtrainer}
+      PGUSER: ${POSTGRES_USER:-mrtrainer}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      REDIS_URL: redis://redis:6379/0
+      REDIS_PASSWORD: ${REDIS_PASSWORD}  # aparte: con @, / o : dentro rompería la URL
+    ports:
+      - "127.0.0.1:${WORKOUT_COACH_HOST_PORT:-8002}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      etl-catalog:
+        condition: service_completed_successfully  # los sustitutos salen del catálogo
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 15s
+
+  # Fase 5. Interfaz en http://localhost:8501 : la cámara va del navegador a pose-ml (WebSocket) y la página pide a
+  # workout-coach la serie y las fichas, y a MinIO los GIFs y, si el usuario lo activa, las fotos de sus errores.
+  frontend-app:
+    build: ./services/frontend-app
+    environment:
+      COACH_URL: http://workout-coach:8000
+      POSE_WS_URL: ws://localhost:${POSE_ML_HOST_PORT:-8001}/ws  # lo abre el navegador, no este contenedor
+      AWS_ENDPOINT_URL_S3: http://minio:9000
+      # ponytail: credenciales root de MinIO; al desplegar, un access key con lectura en exercise-media y
+      # escritura solo en session-evidence.
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-mrtrainer}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD}
+      AWS_REGION: us-east-1
+      S3_BUCKET: exercise-media
+      EVIDENCE_BUCKET: session-evidence
+    ports:
+      - "127.0.0.1:${FRONTEND_HOST_PORT:-8501}:8501"
+    depends_on:
+      pose-ml:
+        condition: service_healthy
+      workout-coach:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  pgdata:
+  redisdata:
+  miniodata:

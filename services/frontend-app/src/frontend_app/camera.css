@@ -1,0 +1,92 @@
+/* Cámara en directo (shadow DOM). Grafito de la app, tiza para el esqueleto, azul de 20 kg para lo que se mide. */
+:host { display: block; }
+[hidden] { display: none !important; }
+p { margin: 0; }
+
+.cam {
+  font-family: var(--st-font, "Source Sans", sans-serif);
+  color: #ededed;
+}
+
+.stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  max-height: 72vh;
+  overflow: hidden;
+  background: #0f0f10;
+  border: 1px solid rgb(237 237 237 / 0.08);
+  border-radius: 16px;
+}
+.stage video, .stage canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.stage video { transform: scaleX(-1); }  /* como un espejo; el canvas se dibuja ya en espejo (texto legible) */
+
+.idle {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  gap: 8px;
+  padding: 32px;
+  text-align: center;
+}
+.idle .lead { font-size: 20px; line-height: 28px; font-weight: 500; }
+.idle .note { max-width: 32rem; margin: 0 auto; font-size: 14px; line-height: 20px; color: #a1a1a6; }
+
+.hud {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  min-width: 160px;
+  padding: 12px 16px;
+  background: rgb(15 15 16 / 0.78);
+  border: 1px solid rgb(237 237 237 / 0.08);
+  border-radius: 12px;
+}
+.hud .name { font-size: 15px; line-height: 20px; font-weight: 500; }
+.hud .count { display: flex; align-items: baseline; gap: 8px; margin-top: 4px; }
+.hud .n { font-size: 56px; line-height: 1; font-weight: 500; }
+.hud .unit { font-size: 13px; line-height: 16px; color: #a1a1a6; }
+
+.hint, .verdict {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 16px;
+  padding: 10px 14px;
+  font-size: 15px;
+  line-height: 20px;
+  background: rgb(15 15 16 / 0.78);
+  border: 1px solid rgb(237 237 237 / 0.08);
+  border-radius: 10px;
+}
+.hint { text-align: center; color: #a1a1a6; }
+.verdict { display: flex; align-items: center; gap: 10px; }
+.verdict .dot { flex: none; width: 8px; height: 8px; border-radius: 4px; background: #4cc38a; }
+.verdict.bad .dot { background: #dc3c3d; }
+
+.bar { display: flex; align-items: center; gap: 16px; margin-top: 12px; }
+.status { font-size: 13px; line-height: 16px; color: #85858b; font-variant-numeric: tabular-nums; }
+
+button {
+  height: 40px;
+  padding: 0 20px;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 500;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1), transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+button:active { transform: scale(0.98); }
+button:focus-visible { outline: 2px solid #338ced; outline-offset: 2px; }
+.primary { color: #141415; background: #ededed; border: 1px solid #ededed; }
+.primary:hover { background: #ffffff; }
+.secondary { color: #ededed; background: #232325; border: 1px solid rgb(237 237 237 / 0.1); }
+.secondary:hover { background: #2b2b2e; }

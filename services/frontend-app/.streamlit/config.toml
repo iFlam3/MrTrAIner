@@ -1,0 +1,36 @@
+# Streamlit lo lee desde el directorio de trabajo: services/frontend-app en local, /app en el contenedor.
+
+[server]
+headless = true
+port = 8501
+# DNS rebinding: el WebSocket de Streamlit solo acepta estos Host (una web ajena no lo alcanza vía localhost).
+allowedHosts = ["localhost", "127.0.0.1"]
+
+[browser]
+gatherUsageStats = false  # Streamlit manda telemetría por defecto
+# Su valor por defecto, pero fijado: así imprime una URL y no pregunta la IP pública a checkip.amazonaws.com.
+serverAddress = "localhost"
+
+[client]
+toolbarMode = "minimal"
+showErrorDetails = "type"  # el detalle de los errores, en el log del servidor
+
+# Sala de pesas: neutros grafito; acento, el azul de los discos de 20 kg. Fuentes incluidas en Streamlit (Source
+# Sans y Source Code Pro): nada se descarga de fuera.
+[theme]
+base = "dark"
+primaryColor = "#2370cd"  # el azul de 20 kg, oscurecido para texto blanco encima (4,9:1)
+backgroundColor = "#141415"
+secondaryBackgroundColor = "#19191b"
+textColor = "#ededed"
+borderColor = "#2a2a2c"
+linkColor = "#6aabf1"
+redColor = "#dc3c3d"
+orangeColor = "#fbb315"
+yellowColor = "#fbb315"
+greenColor = "#4cc38a"
+blueColor = "#338ced"
+font = "sans-serif"
+codeFont = "monospace"
+baseRadius = "0.625rem"
+showWidgetBorder = true

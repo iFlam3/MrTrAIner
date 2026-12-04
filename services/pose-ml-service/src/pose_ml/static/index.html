@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MrTrAIner · pose en directo</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0e0f11; --panel: #16181b; --line: #272a2e; --text: #ecebe7; --muted: #8e9196;
+    --ok: #46c08a; --warn: #f0a83a;
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--text); }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding: 14px 20px; border-bottom: 1px solid var(--line); }
+  h1 { margin: 0; font-size: 17px; font-weight: 600; }
+  h1 span { color: var(--muted); font-weight: 400; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+  button, .file { position: relative; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 7px 14px; cursor: pointer; }
+  button:hover:not(:disabled), .file:hover { border-color: #43474d; }
+  button:disabled { color: var(--muted); cursor: default; }
+  .primary { background: var(--text); color: var(--bg); border-color: var(--text); }
+  .primary:hover:not(:disabled) { border-color: var(--text); }
+  .file input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
+  button:focus-visible, .file:focus-within { outline: 2px solid var(--ok); outline-offset: 2px; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; padding: 20px; align-items: start; }
+  .stage { position: relative; width: 100%; aspect-ratio: 4 / 3; max-height: calc(100vh - 110px); background: #000; border-radius: 8px; overflow: hidden; }
+  .stage video, .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .mirror video, .mirror canvas { transform: scaleX(-1); }
+  .hint { position: absolute; inset: auto 0 0; margin: 0; padding: 12px 16px; background: rgb(14 15 17 / 0.8); color: var(--text); text-align: center; }
+  .hint[hidden] { display: none; }
+  aside { display: grid; gap: 14px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
+  h2 { margin: 0 0 8px; font-size: 13px; font-weight: 500; color: var(--muted); }
+  p { margin: 0; }
+  ul { margin: 0; padding: 0; list-style: none; }
+  .exercise { font-size: 22px; font-weight: 600; }
+  .counts { margin-top: 8px; display: grid; gap: 2px; }
+  .counts li, .angles { font-variant-numeric: tabular-nums; }
+  .counts li { display: flex; justify-content: space-between; }
+  .supported { margin-top: 10px; font-size: 13px; color: var(--muted); }
+  .verdict { font-weight: 600; }
+  #last[data-state="ok"] { border-color: var(--ok); }
+  #last[data-state="ok"] .verdict { color: var(--ok); }
+  #last[data-state="warn"] { border-color: var(--warn); }
+  #last[data-state="warn"] .verdict { color: var(--warn); }
+  .meta { margin-top: 2px; font-size: 13px; color: var(--muted); }
+  .faults { margin-top: 8px; display: grid; gap: 4px; }
+  .faults li { padding-left: 12px; border-left: 2px solid var(--warn); }
+  .angles { display: grid; grid-template-columns: 1fr auto; gap: 3px 12px; margin: 0; }
+  .angles dt { color: var(--muted); }
+  .angles dd { margin: 0; text-align: right; }
+  .status { font-size: 13px; color: var(--muted); padding: 0 2px; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } .stage { max-height: none; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>MrTrAIner <span>· pose en directo (cliente de prueba)</span></h1>
+  <div class="controls">
+    <button class="primary" id="camera" type="button">Usar la cámara</button>
+    <label class="file">Probar con un vídeo<input id="file" type="file" accept="video/*"></label>
+    <button id="stop" type="button" disabled>Parar</button>
+  </div>
+</header>
+<main>
+  <div class="stage" id="stage">
+    <video id="video" muted playsinline></video>
+    <canvas id="overlay"></canvas>
+    <p class="hint" id="hint">Ponte de perfil y con el cuerpo entero a la vista: así se miden mejor rodillas y cadera.</p>
+  </div>
+  <aside>
+    <section>
+      <h2>Ejercicio</h2>
+      <p class="exercise" id="exercise">—</p>
+      <ul class="counts" id="counts"></ul>
+      <p class="supported" id="supported"></p>
+    </section>
+    <section id="last" aria-live="polite">
+      <h2>Última repetición</h2>
+      <p class="verdict" id="verdict">Todavía ninguna</p>
+      <p class="meta" id="meta"></p>
+      <ul class="faults" id="faults"></ul>
+    </section>
+    <section>
+      <h2>Ángulos</h2>
+      <dl class="angles" id="angles"></dl>
+    </section>
+    <p class="status" id="status" role="status">Sin conexión</p>
+  </aside>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const video = $("video"), overlay = $("overlay"), pen = overlay.getContext("2d");
+const grab = document.createElement("canvas"), grabPen = grab.getContext("2d");
+const MAX_SIDE = 640;        // lado mayor del frame enviado: le basta al modelo y se codifica rápido
+const QUALITY = 0.7;         // JPEG
+const MIN_VISIBILITY = 0.5;  // el mismo umbral que usa el servidor para los ángulos
+const BONES = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27],
+  [27, 29], [27, 31], [29, 31], [24, 26], [26, 28], [28, 30], [28, 32], [30, 32]];
+const ANGLES = [["knee_l", "Rodilla izq."], ["knee_r", "Rodilla der."], ["hip_l", "Cadera izq."], ["hip_r", "Cadera der."],
+  ["elbow_l", "Codo izq."], ["elbow_r", "Codo der."], ["back", "Inclinación del tronco"]];
+const IDLE_HINT = $("hint").textContent;
+const JOINT = getComputedStyle(document.documentElement).getPropertyValue("--ok").trim();
+const decimal = new Intl.NumberFormat("es", { maximumFractionDigits: 1 });
+
+let ws = null, stream = null, live = false, exercises = {}, answers = 0, since = 0;
+
+const cells = Object.fromEntries(ANGLES.map(([key, name]) => {  // filas fijas: la tabla no salta
+  const dt = document.createElement("dt"), dd = document.createElement("dd");
+  dt.textContent = name;
+  $("angles").append(dt, dd);
+  return [key, dd];
+}));
+
+function say(text) { $("status").textContent = text; }
+
+function hint(text) {
+  $("hint").hidden = !text;
+  if (text) $("hint").textContent = text;
+}
+
+function li(...parts) {
+  const item = document.createElement("li");
+  item.append(...parts);
+  return item;
+}
+
+function reset() {
+  $("exercise").textContent = "—";
+  $("counts").replaceChildren();
+  $("last").removeAttribute("data-state");
+  $("verdict").textContent = "Todavía ninguna";
+  $("meta").textContent = "";
+  $("faults").replaceChildren();
+  for (const cell of Object.values(cells)) cell.textContent = "—";
+}
+
+async function useCamera() {
+  try {
+    start(await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false }));
+  } catch (e) {
+    say(e.name === "NotAllowedError" ? "Sin permiso para usar la cámara: actívalo junto a la barra de direcciones."
+      : e.name === "NotFoundError" ? "No hay ninguna cámara conectada." : `No se pudo abrir la cámara: ${e.message}`);
+  }
+}
+
+async function start(media, url) {
+  stop();
+  reset();
+  stream = media;
+  video.srcObject = media;
+  if (url) video.src = url; else video.removeAttribute("src");
+  $("stage").classList.toggle("mirror", Boolean(media));  // la cámara se ve como en un espejo
+  try {
+    await video.play();
+  } catch (e) {
+    return stop(`No se pudo reproducir: ${e.message}`);
+  }
+  connect();
+}
+
+function stop(reason) {
+  live = false;
+  if (ws) { const old = ws; ws = null; old.close(1000); }
+  stream?.getTracks().forEach((track) => track.stop());
+  stream = null;
+  video.pause();
+  if (video.src.startsWith("blob:")) URL.revokeObjectURL(video.src);
+  pen.clearRect(0, 0, overlay.width, overlay.height);
+  hint(IDLE_HINT);
+  $("stop").disabled = true;
+  if (reason) say(reason);
+}
+
+function connect() {
+  say("Conectando…");
+  $("stop").disabled = false;
+  const socket = ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+  socket.onopen = () => say("Cargando el modelo de pose…");
+  socket.onmessage = (event) => {
+    if (socket !== ws) return;  // respuesta tardía de una sesión ya parada: no debe arrancar otra cadena de envíos
+    const msg = JSON.parse(event.data);
+    if (msg.type === "hello") {
+      exercises = msg.exercises;
+      $("supported").textContent = `Reconoce: ${Object.values(exercises).join(", ").toLowerCase()}.`;
+      live = true;
+      answers = 0;
+      since = performance.now();
+      say("En directo");
+    } else if (msg.type === "frame") {
+      show(msg);
+    } else {
+      say(msg.detail);
+    }
+    next();
+  };
+  socket.onclose = (event) => {
+    if (socket !== ws) return;  // ya se paró a mano
+    ws = null;
+    stop(event.reason || (live ? "Se cortó la conexión con el servidor." : "No se pudo conectar con el servidor."));
+  };
+}
+
+function next() {  // stop-and-wait: el siguiente frame sale cuando llega la respuesta y hay imagen nueva
+  if (!live) return;
+  if ("requestVideoFrameCallback" in video) video.requestVideoFrameCallback(send);
+  else requestAnimationFrame(send);
+}
+
+function send() {
+  if (!live || ws?.readyState !== WebSocket.OPEN) return;
+  if (!video.videoWidth) return next();
+  const scale = Math.min(1, MAX_SIDE / Math.max(video.videoWidth, video.videoHeight));
+  grab.width = Math.round(video.videoWidth * scale);
+  grab.height = Math.round(video.videoHeight * scale);
+  grabPen.drawImage(video, 0, 0, grab.width, grab.height);
+  grab.toBlob((blob) => (blob && ws?.readyState === WebSocket.OPEN ? ws.send(blob) : next()), "image/jpeg", QUALITY);
+}
+
+function show(msg) {
+  draw(msg.landmarks);
+  hint(msg.landmarks ? "" : "No se ve a nadie: aléjate hasta que se vea el cuerpo entero.");
+  $("exercise").textContent = msg.exercise ? exercises[msg.exercise] : "Haz una repetición";
+  $("counts").replaceChildren(...Object.entries(msg.reps).map(([name, n]) => {
+    const label = document.createElement("span"), count = document.createElement("strong");
+    label.textContent = exercises[name];
+    count.textContent = n;
+    return li(label, count);
+  }));
+  for (const [key, cell] of Object.entries(cells)) {
+    cell.textContent = key in msg.angles ? `${Math.round(msg.angles[key])}°` : "—";
+  }
+  if (msg.rep) showRep(msg.rep);
+  answers += 1;
+  const now = performance.now();
+  if (now - since >= 1000) {
+    say(`En directo · ${Math.round((answers * 1000) / (now - since))} fps · ${Math.round(msg.ms)} ms en el servidor`);
+    answers = 0;
+    since = now;
+  }
+}
+
+function showRep(rep) {
+  $("last").dataset.state = rep.valid ? "ok" : "warn";
+  $("verdict").textContent = `${rep.label}, repetición ${rep.n}: ${rep.valid ? "técnica correcta" : "revisa la técnica"}`;
+  $("meta").textContent = `Rango ${Math.round(rep.rom[0])}°–${Math.round(rep.rom[1])}° · ${decimal.format(rep.duration_s)} s`;
+  $("faults").replaceChildren(...rep.faults.map((text) => li(text)));
+}
+
+function draw(points) {
+  if (overlay.width !== video.videoWidth || overlay.height !== video.videoHeight) {
+    overlay.width = video.videoWidth;
+    overlay.height = video.videoHeight;
+  }
+  pen.clearRect(0, 0, overlay.width, overlay.height);
+  if (!points) return;
+  const seen = (i) => points[i][2] >= MIN_VISIBILITY;
+  const at = (i) => [points[i][0] * overlay.width, points[i][1] * overlay.height];
+  pen.lineCap = "round";
+  pen.lineWidth = Math.max(2, overlay.width / 220);
+  pen.strokeStyle = "rgb(236 235 231 / 0.85)";
+  pen.beginPath();
+  for (const [a, b] of BONES) {
+    if (!seen(a) || !seen(b)) continue;
+    pen.moveTo(...at(a));
+    pen.lineTo(...at(b));
+  }
+  pen.stroke();
+  pen.fillStyle = JOINT;
+  for (let i = 11; i < 33; i++) {  // 0-10 son la cara: no aportan a los ejercicios
+    if (!seen(i)) continue;
+    pen.beginPath();
+    pen.arc(...at(i), pen.lineWidth * 1.4, 0, 2 * Math.PI);
+    pen.fill();
+  }
+}
+
+$("camera").addEventListener("click", useCamera);
+$("file").addEventListener("change", (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";  // elegir el mismo vídeo otra vez vuelve a empezar
+  if (file) start(null, URL.createObjectURL(file));
+});
+$("stop").addEventListener("click", () => stop("Parado"));
+video.addEventListener("ended", () => stop("Vídeo terminado: elige otro o usa la cámara."));
+reset();
+</script>
+</body>
+</html>

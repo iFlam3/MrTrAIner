@@ -1,0 +1,16 @@
+# Secretos locales
+.env
+
+# Datasets crudos: pesados, y los GIFs/miniaturas son © Gym visual (no redistribuir)
+data/
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Modelos descargados en local para los tests (el Dockerfile los baja verificando el hash)
+*.task
+
+# Cachés de herramientas locales (rutas del equipo)
+.impeccable/

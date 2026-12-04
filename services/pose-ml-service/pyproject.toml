@@ -1,0 +1,29 @@
+[project]
+name = "pose-ml"
+version = "0.1.0"
+description = "Pose en tiempo real por WebSocket: keypoints, ángulos, identificación del ejercicio y clasificación de cada repetición."
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi>=0.165.1",
+    "mediapipe>=1.2.3",
+    "numpy>=2.5.5",
+    "opencv-python-headless>=5.1.0.95",
+    "redis>=8.2.0",
+    "uvicorn[standard]>=0.55.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.17.1",  # TestClient de Starlette (con httpx a secas avisa de que está obsoleto)
+    "pytest>=9.2",
+]
+
+[tool.uv]
+# mediapipe exige opencv-contrib-python (la versión con GUI: pide libGL en el contenedor) y sounddevice (audio).
+# El servicio solo usa la tarea de pose: cv2 llega de opencv-python-headless y el audio sobra.
+# matplotlib se queda: mediapipe lo importa al cargar (vision/drawing_utils.py).
+exclude-dependencies = ["opencv-contrib-python", "sounddevice"]
+
+[build-system]
+requires = ["uv_build>=0.13.12,<0.14"]
+build-backend = "uv_build"

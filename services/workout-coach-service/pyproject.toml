@@ -1,0 +1,22 @@
+[project]
+name = "workout-coach"
+version = "0.1.0"
+description = "Entrenador: consume las repeticiones de Redis Streams, detecta fatiga, guarda la serie temporal en Postgres y busca sustitutos en el catálogo."
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi>=0.165.1",
+    "psycopg-pool>=3.3.3",
+    "psycopg[binary]>=3.3.9",
+    "redis>=8.2.0",
+    "uvicorn[standard]>=0.55.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.12,<0.14"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.17.1",  # TestClient de Starlette (con httpx a secas avisa de que está obsoleto)
+    "pytest>=9.2.0",
+]

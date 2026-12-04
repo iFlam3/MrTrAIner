@@ -1,0 +1,20 @@
+[project]
+name = "frontend-app"
+version = "0.1.0"
+description = "Interfaz Streamlit: cámara con el esqueleto en vivo, GIF e instrucciones del ejercicio, gráficas de la serie y sustitutos."
+requires-python = ">=3.13"
+dependencies = [
+    "altair>=6.3.0",
+    "boto3>=1.44.18",
+    "requests>=2.34.2",
+    "streamlit>=1.68.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.12,<0.14"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
